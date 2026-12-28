@@ -340,6 +340,18 @@ const formatDate = (date: Date) => {
   return `${year}-${month}-${day}`
 }
 
+const todayDate = () => formatDate(new Date())
+
+const handleDueDateChange = (event: Event) => {
+  const input = event.target as HTMLInputElement
+  if (input.value && input.value < todayDate()) {
+    input.value = dueDate.value
+    return
+  }
+
+  emit('set-due-date', input.value)
+}
+
 const selectQuickDate = (daysFromToday: number | null) => {
   if (daysFromToday === null) {
     emit('set-due-date', '')
@@ -604,9 +616,10 @@ const saveStepTitle = () => {
             class="planning-picker w-32 cursor-pointer bg-transparent text-right text-sm text-slate-600 outline-none dark:text-slate-300"
             type="date"
             :value="dueDate"
+            :min="todayDate()"
             aria-label="Uppgiftens förfallodatum"
             @click="openDatePicker"
-            @change="emit('set-due-date', ($event.target as HTMLInputElement).value)"
+            @change="handleDueDateChange"
             :disabled="isTaskDone"
           />
         </label>
