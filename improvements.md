@@ -1,6 +1,6 @@
 # Produktförbättringar och refaktoreringar
 
-Den här listan bygger på en genomgång av kodbasen på version 1.18.0. Den skiljer på sådant som saknas, sådant som redan finns men behöver kompletteras och interna refaktoreringar. Prioriteringen väger användarnytta, datatillförlitlighet och genomförbarhet.
+Den här listan bygger på en genomgång av kodbasen på version 1.18.1. Den skiljer på sådant som saknas, sådant som redan finns men behöver kompletteras och interna refaktoreringar. Prioriteringen väger användarnytta, datatillförlitlighet och genomförbarhet.
 
 ## Nuläge: funktioner som redan finns
 
