@@ -1,156 +1,171 @@
-# Förbättringar och nya funktioner
+# Produktförbättringar och refaktoreringar
 
-Det här är en prioriterad lista över funktioner som kan göra appen mer användbar i vardagen. Rangordningen väger in hur ofta funktionen behövs, hur mycket tid den sparar och hur väl den passar appens nuvarande struktur.
+Den här listan bygger på en genomgång av kodbasen på version 1.17.0. Den skiljer på sådant som saknas, sådant som redan finns men behöver kompletteras och interna refaktoreringar. Prioriteringen väger användarnytta, datatillförlitlighet och genomförbarhet.
 
-## Prioritet 1: Högst nytta
+## Nuläge: funktioner som redan finns
 
-### 1. Återkommande uppgifter
+Förslagen nedan ska bygga vidare på befintligt beteende, inte återinföra redan levererade funktioner:
 
-**Nytta:** Mycket hög
+- Global sökning söker i uppgiftstitlar, anteckningar, taggar och listnamn. Resultaten omfattar även listor och taggar, och uppgifter kan filtreras på prioritet.
+- Uppgifter har prioritet, status, arkivering, Min dag, taggar, delsteg, externa länkar, relaterade uppgifter och flera påminnelser.
+- Listor och mappar har sortering och egna visningsinställningar. Uppgifter och delsteg kan sorteras med drag-and-drop.
+- Inställningar har grundläggande JSON-import, JSON-export och återställning av säkerhetskopia.
+- Det finns stöd för offline-cache, optimistiska ändringar, lokala påminnelser och serverhanterade pushpåminnelser.
 
-Stöd för uppgifter som återkommer dagligen, veckovis, månadsvis eller enligt ett eget intervall. Det passar särskilt bra för hushåll, träning, rutiner och arbetsuppgifter.
+Kvarvarande luckor i nuvarande implementation:
 
-**Förslag på omfattning:**
-- Välj upprepning: varje dag, vardagar, vecka, månad eller eget intervall.
-- Välj eventuell veckodag eller dag i månaden.
-- Skapa nästa förekomst automatiskt när uppgiften markeras som klar.
-- Behåll historik så att tidigare förekomster inte skrivs över.
+- Sökningen omfattar inte delsteg eller strukturerade filter för datum, status och lista.
+- Översättningsordboken finns i `src/i18n/index.ts`, men den används inte av gränssnittet. README:s påstående om ett fungerande svenskt/engelskt gränssnitt behöver därför antingen realiseras eller korrigeras.
 
-### 2. Sökning och filtrering
+## Prioritet 1: datatillförlitlighet och daglig användning
 
-**Nytta:** Mycket hög
+### 1. Fullständig och säker säkerhetskopiering
 
-Global sökning finns redan för uppgiftstitlar, anteckningar, taggar och listnamn. Komplettera den med delsteg och filter så att det blir lättare att hitta rätt när antalet listor och uppgifter växer.
+**Status: genomfört i 1.17.0.**
 
-**Förslag på omfattning:**
-- Sök även i delsteg och lägg till en tangentbordsgenväg.
-- Filtrera på lista, mapp, status, viktighet, Min dag och förfallodatum.
-- Gruppera uppgifter per lista i sökresultaten.
-- Ge möjlighet att rensa sökning och filter med ett klick.
+- Exporten använder formatversion 3 och en fristående parser validerar hela filen, inklusive alla referenser, innan några skrivningar eller inställningsändringar görs.
+- Återställningen visar antal mappar, listor, uppgifter och delsteg och varnar om vad som uppdateras samt att ett skrivfel kan ge en delvis genomförd återställning.
+- Round-trip bevarar uppgiftsmetadata, flera påminnelser, tidszoner, externa länkar, relaterade uppgifter, listinställningar och delsteg.
+- Formatversion 2 migreras vid inläsning, medan okända versioner och ogiltiga referenser avvisas utan sidoeffekter.
+- Parser-, round-trip- och UI-tester täcker även att ogiltiga säkerhetskopior inte ändrar data eller inställningar.
 
-## Prioritet 2: Stor vardagsnytta
+Relevanta delar: [SettingsView.vue](src/views/SettingsView.vue), [taskStore.ts](src/stores/taskStore.ts), [taskNormalization.ts](src/utils/taskNormalization.ts).
 
-### 3. Dra-och-släpp mellan listor
+### 2. Ångra ska återställa hela uppgiften
 
-**Nytta:** Hög
+**Status: genomfört i 1.17.0.**
 
-Utöka den befintliga sorteringen så att en uppgift kan flyttas från en lista till en annan utan att öppna detaljpanelen. Det gör omorganisering snabbare, särskilt vid planering.
+Ångra återställer nu uppgiftens datum, tidszon, påminnelser, externa länkar, relationer, taggar, prioritet, status och arkiveringsläge samt de borttagna delstegen. Firestore-skrivningen utelämnar valfria fält som saknar värde. Store-testet verifierar återställd metadata och länkar; E2E-testet täcker ångra-flödet i mockläget inklusive delsteg.
 
-**Förslag på omfattning:**
-- Dra en uppgift mellan listkolumner i vyn Alla listor för att flytta den till en annan lista.
+Relevanta delar: `deleteTask` och `restoreTask` i [taskStore.ts](src/stores/taskStore.ts).
 
-### 4. Prioritetsnivåer utöver Viktig
+### 3. Återkommande uppgifter
 
-**Nytta:** Hög
+Stöd dagliga, veckovisa, månadsvisa och anpassade intervall för rutiner och återkommande arbete.
 
-Ersätt eller komplettera den binära markeringen Viktig med exempelvis låg, normal, hög och brådskande. Det ger bättre stöd när många uppgifter konkurrerar om uppmärksamheten.
+- Låt användaren välja veckodagar, intervall och eventuellt slutdatum.
+- Skapa nästa förekomst när en uppgift slutförs; skriv inte över historiska förekomster.
+- Definiera hur förfallodatum, tidszon, delsteg och påminnelser förs vidare.
+- Visa nästa förekomst innan den sparas och gör det enkelt att pausa eller avsluta en serie.
 
-### 5. Produktivitetsstatistik
+### 4. Daglig planering med tydlig överföring
 
-**Nytta:** Medelhög
+Gör Min dag användbar som en daglig plan, inte en beständig markering som lätt samlar gamla uppgifter.
 
-Visa enkel statistik över slutförda uppgifter, försenade uppgifter och vanor över tid. Informationen bör vara fokuserad och frivillig, inte utformad som ett prestationskrav.
+- Lägg till en morgon-/dagsavslutsvy för slutförda, kvarvarande och försenade uppgifter.
+- Erbjud uttryckliga val för att behålla, flytta till ett datum eller ta bort uppgifter från Min dag.
+- Ändra aldrig användarens plan tyst vid midnatt; gör överföring och eventuell återställning förutsägbar.
 
-**Förslag på omfattning:**
-- Slutförda uppgifter per dag eller vecka.
-- Antal försenade uppgifter.
-- Enkel översikt per lista.
-- Filtrering på tidsperiod.
+### 5. Gör sökningen till en arbetsvy
 
-### 6. Snabbtillägg via naturligt språk
+Bygg vidare på befintlig sökning i [SearchView.vue](src/views/SearchView.vue).
 
-**Nytta:** Medelhög
+- Ta med delsteg och visa vilken del av uppgiften som matchade.
+- Lägg till filter för lista, status, förfallodatum, arkiverade/slutförda uppgifter och prioritet.
+- Gruppera resultat per lista och behåll filter i URL:en så att en sökning kan delas eller bokmärkas.
+- Låt användaren spara återanvändbara filter som egna smarta vyer.
+- Lägg till en tangentbordsgenväg till sökfältet och tydlig återställning av filter.
 
-Tillåt att en uppgift skapas med text som `Ring banken imorgon kl 10 #ekonomi`. Appen kan tolka datum, tid, prioritet och taggar utan att användaren behöver öppna detaljpanelen.
+## Prioritet 2: snabbare arbetsflöden
 
-**Förslag på omfattning:**
-- Börja med ett litet och förutsägbart format.
-- Visa alltid vad som tolkades innan uppgiften sparas.
-- Låt användaren redigera resultatet manuellt.
+### 6. Snabbregistrering med datum och taggar
 
-## Prioritet 3: Samarbete och flexibilitet
+Låt användaren skriva exempelvis `Boka besiktning på fredag #bil` och visa en redigerbar tolkning innan uppgiften skapas.
 
-### 7. Delade listor och samarbete
+- Börja med en deterministisk parser för svenska och engelska uttryck, inte en AI-funktion som kan tolka tyst fel.
+- Visa datum, tid, lista och taggar som separata fält innan sparning.
+- Bevara vanlig text när en del av uttrycket inte känns igen.
 
-**Nytta:** Medelhög till hög
+### 7. Mallar för uppgifter och listor
 
-Låt användaren dela en lista med andra Firebase-användare och tilldela uppgifter. Det är en vanlig funktion i större todo-appar och skulle göra appen användbar för hushåll och mindre team.
+Spara en uppgift med delsteg som mall för återkommande projekt, checklistor eller rutiner.
 
-**Förslag på omfattning:**
-- Roller för läsning och redigering.
-- Inbjudan via e-post eller användar-id.
-- Synkronisering av ändringar mellan användare.
-- Tydlig ägare och möjlighet att sluta dela.
+- Skapa en ny uppgift eller lista från en mall utan att kopiera gamla datum, status eller historik.
+- Tillåt redigering och borttagning av mallar.
+- Låt en mall innehålla delsteg, standardtaggar och valfri prioritet.
 
-### 8. Kommentarer och aktivitetslogg
+### 8. Massåtgärder
 
-**Nytta:** Medelhög
+Lägg till flerval i listor och sökresultat för att flytta, arkivera, slutföra, tagga eller sätta datum på flera uppgifter samtidigt. Visa antal markerade uppgifter och erbjud ångra vid åtgärder som kan göras reversibla.
 
-För delade listor kan användare kommentera uppgifter och se vem som ändrade vad. En aktivitetslogg kan även hjälpa vid felsökning av oavsiktliga ändringar.
+### 9. Lägg till i kalender
 
-### 9. Import och export
+Det finns redan en testad URL-byggare för Google Kalender i `src/utils/googleCalendar.ts`, men ingen användning i gränssnittet. Antingen erbjud en tydlig åtgärd för att skapa en kalenderhändelse från en uppgift med förfallodatum, eller ta bort den oanvända koden. Beskriv funktionen som export/öppning av en kalenderhändelse, inte som tvåvägssynkronisering.
 
-**Nytta:** Medelhög
+### 10. Synkroniseringsstatus som går att lita på
 
-Gör det möjligt att exportera uppgifter som JSON eller CSV och importera dem igen. Det ger användaren kontroll över sina data och förenklar flytt från andra appar.
+Visa skillnaden mellan att enheten saknar nätverk och att Firestore faktiskt har väntande ändringar. Ge användaren begriplig återkoppling om lokalt sparat, synkroniserat eller misslyckat samt möjlighet att försöka igen. `navigator.onLine` är bara en nätverkssignal och bevisar inte att Firebase är nåbart.
 
-**Förslag på omfattning:**
-- Exportera listor, mappar, uppgifter, delsteg och datum.
-- Importera en validerad JSON-fil.
-- Visa en sammanfattning innan importen genomförs.
-- Hantera dubbletter på ett förutsägbart sätt.
+## Prioritet 3: större produktbeslut
 
-### 10. Anpassade kortkommandon
+### 11. Delade listor
 
-**Nytta:** Medelhög
+Stöd inbjudningar, roller, ägarskap och ändringar från flera användare. Detta är en större arkitekturförändring: nuvarande data och Firestore-regler är användarägda under `/users/{userId}`. Ta fram datamigrering, behörighetsmodell, regler och emulatorbaserade tester innan UI-arbete påbörjas.
 
-Lägg till kortkommandon för att skapa en uppgift, söka, byta vy, markera som klar och flytta mellan listor. Det passar särskilt bra för användare som arbetar mycket vid tangentbord.
+### 12. Historik och aktivitet per uppgift
 
-### 11. Anpassade teman och fler listikoner
+Visa när en uppgift skapades, slutfördes, flyttades eller ändrades och vem som gjorde ändringen. Håll historiken separat från ändringshistoriken för appversioner och definiera lagringstid och integritet innan den byggs.
 
-**Nytta:** Medel
+## Refaktoringsförslag
 
-Utöka de befintliga färgtemana med fler ikoner och möjlighet att välja accentfärg. Funktionen gör listor lättare att skilja åt, men bör komma efter funktioner som påverkar arbetsflödet direkt.
+Refaktorera efter ansvar och testbarhet, inte enbart efter filstorlek. Behåll befintliga Pinia- och komponentgränssnitt så långt det går.
 
-## Prioritet 4: Kvalitet och långsiktig robusthet
+### A. Dela upp taskStore i domän, dataåtkomst och urval
 
-### 12. Synkroniseringsstatus och konflikthantering
+[taskStore.ts](src/stores/taskStore.ts) blandar Firestore-anrop, mocklagring, normalisering, optimistiska uppdateringar, rollback, påminnelser, delsteg, relationer och vyurval.
 
-**Nytta:** Hög för förtroende, medelhög för daglig användning
+- Börja med att flytta rena urval och sorteringsberäkningar till testbara domänfunktioner.
+- Samla dokumentserialisering och -normalisering så create, update, undo och import inte tappar olika fält.
+- Separera Firestore- och mockpersistens från Pinia-store:n utan att skapa ett generellt repository-lager innan fler användningsfall motiverar det.
+- Mät Firestore-läsningar: `fetchAllSteps` gör en separat läsning per uppgift. Ladda delsteg vid behov eller inför en begränsad strategi innan stora listor blir långsamma och dyra.
 
-Visa om ändringar är lokala, synkroniserade eller väntar på nätverk. Vid ändringar från flera enheter bör användaren få en begriplig hantering av konflikter i stället för att en version tyst skrivs över.
+### B. Dela upp HomeView efter arbetsflöde
 
-### 13. Tillgänglighetsförbättringar
+[HomeView.vue](src/views/HomeView.vue) hanterar route-synkronisering, responsiva paneler, smarta vyer, planerad gruppering, sortering, dialoger, tangentbordshändelser och många task-/liståtgärder.
 
-**Nytta:** Hög
+- Flytta route ↔ store-synkronisering och panelernas URL-state till en fokuserad composable.
+- Extrahera planerad gruppering och listverktygsfält endast där de har en tydlig fristående kontraktsyta.
+- Håll användarhändelser och felåterkoppling nära vyerna; undvik en stor generell event-composable.
 
-Gör hela appen användbar med tangentbord och skärmläsare och säkerställ tillräckliga kontraster.
+### C. Extrahera sammanhållna delar ur TaskDetailsPanel
 
-**Förslag på omfattning:**
-- Korrekt fokusordning och synlig fokusmarkering.
-- ARIA-labels för ikonknappar.
-- Fullt tangentbordsstöd för drag-and-drop-alternativ.
-- Respekt för inställningen för minskad rörelse.
+[TaskDetailsPanel.vue](src/components/TaskDetailsPanel.vue) kombinerar titel/anteckning, delsteg, påminnelser, datum, taggar, externa länkar och relaterade uppgifter.
 
-### 14. Prestanda för stora datamängder
+- Överväg separata delar för delsteg, planering/påminnelser och uppgiftslänkar.
+- Behåll ett tydligt event-kontrakt mot föräldern och testa varje del via synligt beteende.
+- Flytta validering och import av delsteg till en återanvändbar parser om fler importflöden behöver samma format.
 
-**Nytta:** Medelhög nu, hög när appen växer
+### D. Gör import/export till en testbar domänmodul
 
-Optimera läsning och rendering när användaren har många uppgifter och delsteg. Möjliga åtgärder är paginering, inkrementell laddning och att undvika separata läsningar för varje delsteg när det går.
+Säkerhetskopior har nu formatversion, migrering, validering och serialisering i [taskBackup.ts](src/utils/taskBackup.ts), frikopplat från Vue. Valideringen av den separata uppgiftsimporten ligger fortfarande i [SettingsView.vue](src/views/SettingsView.vue); flytta även den först om fler importflöden behöver dela samma kontrakt.
 
-### 15. Utökade tester för kritiska användarflöden
+### E. Dela upp settings efter ansvar
 
-**Nytta:** Hög för fortsatt utveckling
+Settings-vyn hanterar profil, taggnamn, notiser, lokala inställningar, uppdatering av appen och dataimport/export. Extrahera kohesiva formulär eller composables först när de har egna tillstånds- och felgränser; undvik en komponent per liten inställning.
 
-Bygg ut testerna kring offline-läge, optimistiska ändringar, återställning efter skrivfel, datumgruppering och behörigheter för delade listor. Detta minskar risken att nya funktioner bryter den befintliga kärnan.
+### F. Samordna klientens och Functions påminnelsekontrakt
 
-## Rekommenderad genomförandeordning
+Påminnelsetyper och normalisering finns på både klient- och Functions-sidan. Definiera ett litet gemensamt, Firebase-oberoende schema/valideringskontrakt eller kontraktstester som säkerställer att båda sidor tolkar äldre och nya påminnelseformat likadant.
 
-1. Återkommande uppgifter
-2. Sökning och filtrering
-3. Dra-och-släpp mellan listor
-4. Delade listor och samarbete
-5. Import och export
-6. Synkroniseringsstatus, tillgänglighet och utökade tester
+### G. Slutför och gör lokaliseringen verifierbar
 
-Den ordningen ger först funktioner som förbättrar den dagliga användningen för en enskild användare. Därefter kan samarbete och mer avancerad organisering byggas ovanpå en stabilare uppgiftsmodell.
+Koppla `useI18n` till UI:t och inställningarna, eller ta bort den oanvända ordboken om språkval inte ska stödjas. Lägg till test som verifierar att alla översättningsnycklar finns för samtliga språk och att valt språk består efter omladdning.
+
+### H. Gör lint-valideringen icke-muterande
+
+`npm run lint` kör ESLint med `--fix`. Separera kontroll och autofix, exempelvis ett rent `lint`-kommando för CI och ett uttryckligt `lint:fix` för utveckling. En validering ska rapportera problem, inte ändra arbetskopian.
+
+### I. Rensa små rester efter användningskontroll
+
+`src/stores/counter.ts` saknar produktionsreferenser och `src/stores/auth.ts` används parallellt med direkta importer av `authStore.ts`. Ta bort oanvänd scaffold och välj en konsekvent importväg efter att tester och externa entry points kontrollerats.
+
+## Rekommenderad ordning
+
+1. Klart i 1.17.0: skydda återställning/ångra mot dataförlust och verifiera round-trip samt att ogiltiga importer inte ger sidoeffekter.
+2. Gör översättningar och dokumenterade språkval konsekventa.
+3. Förbättra sökning med delsteg och sparade filter.
+4. Lägg till återkommande uppgifter och tydlig daglig överföring.
+5. Bygg snabbregistrering, mallar och massåtgärder efter att task- och backup-kontrakten är stabila.
+6. Dela upp store/vyer inkrementellt med regressionstester; behandla samarbete som ett eget arkitekturprojekt.
+
+Varje större användarflöde ska ha relevanta unit- och E2E-tester. Firestore-regler, användarisolering, importåterställning och offline-cache ska dessutom verifieras separat med Firebase Emulator Suite; mock-auth-tester kan inte bevisa dessa egenskaper.

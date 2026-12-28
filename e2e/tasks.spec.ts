@@ -793,13 +793,20 @@ test('renames a tag globally and shows each result list', async ({ page }) => {
 test('can undo deleting a task', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Jag har sett detta' }).click()
-  await page.getByRole('group', { name: 'Uppgift: Kontrollera mobilvyn' }).click()
-  await page.getByRole('dialog', { name: 'Uppgiftsdetaljer' }).getByRole('button', { name: 'Ta bort uppgift' }).click()
+  const task = page.getByRole('group', { name: 'Uppgift: Kontrollera mobilvyn' })
+  await task.click()
+  const details = page.getByRole('dialog', { name: 'Uppgiftsdetaljer' })
+  await details.getByPlaceholder('Lägg till delsteg').fill('Delsteg som ska återställas')
+  await details.getByPlaceholder('Lägg till delsteg').press('Enter')
+  await expect(details.getByText('Delsteg som ska återställas', { exact: true })).toBeVisible()
+  await details.getByRole('button', { name: 'Ta bort uppgift' }).click()
 
   const confirmation = page.getByRole('dialog', { name: 'Ta bort uppgiften?' })
   await confirmation.getByRole('button', { name: 'Ta bort', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText('Uppgift borttagen')
   await page.getByRole('alert').getByRole('button', { name: 'Ångra' }).click()
 
-  await expect(page.getByRole('group', { name: 'Uppgift: Kontrollera mobilvyn' })).toBeVisible()
+  await expect(task).toBeVisible()
+  await task.click()
+  await expect(page.getByRole('dialog', { name: 'Uppgiftsdetaljer' }).getByText('Delsteg som ska återställas', { exact: true })).toBeVisible()
 })
