@@ -2,7 +2,7 @@
 
 En modern, responsiv och offline-first att-göra-app inspirerad av Microsoft To Do. Appen erbjuder en ren, intuitiv användarupplevelse för att hantera uppgifter, listor, mappar och delsteg.
 
-![Vue 3](https://img.shields.io/badge/Vue-3-brightgreen) ![Firebase](https://img.shields.io/badge/Firebase-12.19.0-orange) ![Pinia](https://img.shields.io/badge/Pinia-3.0.4-yellow) ![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-blue)
+![Vue 3](https://img.shields.io/badge/Vue-3-brightgreen) ![Firebase](https://img.shields.io/badge/Firebase-13.5.1-orange) ![Pinia](https://img.shields.io/badge/Pinia-4.1.1-yellow) ![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-blue)
 
 ## 📌 Funktioner
 
