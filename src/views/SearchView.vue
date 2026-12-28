@@ -9,6 +9,8 @@ import { useListStore } from '@/stores/listStore'
 import { useTaskStore } from '@/stores/taskStore'
 import { isTaskCompleted } from '@/utils/taskStatus'
 import { countTaskPriorities, filterTasksByPriority, getTaskPriority, taskPriorityLabel } from '@/utils/taskPriority'
+import { filterTasksForSearch } from '@/utils/searchFilters'
+import type { SearchDueDateFilter, SearchStatusFilter } from '@/utils/searchFilters'
 import type { TaskPriorityFilterValue } from '@/types'
 
 const route = useRoute()
@@ -22,8 +24,60 @@ const query = computed(() => typeof route.query.q === 'string' ? route.query.q :
 const normalizedQuery = computed(() => query.value.trim().toLocaleLowerCase('sv-SE'))
 const taskListName = (listId: string) => listStore.lists.find((list) => list.id === listId)?.name ?? 'Okänd lista'
 
-const textMatchingTasks = computed(() => {
-  if (!normalizedQuery.value) return []
+const routeQueryValue = (key: 'q' | 'status' | 'list' | 'due') =>
+  typeof route.query[key] === 'string' ? route.query[key] : ''
+const updateRouteQuery = (key: 'q' | 'status' | 'list' | 'due', value: string) => {
+  const nextQuery = { ...route.query }
+  if (!value || (key !== 'q' && value === 'all')) delete nextQuery[key]
+  else nextQuery[key] = value
+  void router.replace({ name: 'search', query: nextQuery })
+}
+const isStatusFilter = (value: string): value is SearchStatusFilter =>
+  value === 'all' || value === 'todo' || value === 'inProgress' || value === 'completed'
+const isDueDateFilter = (value: string): value is SearchDueDateFilter =>
+  value === 'all' || value === 'overdue' || value === 'today' || value === 'upcoming' || value === 'noDate'
+
+const statusFilter = computed<SearchStatusFilter>({
+  get: () => {
+    const value = routeQueryValue('status')
+    return isStatusFilter(value) ? value : 'all'
+  },
+  set: (value) => updateRouteQuery('status', value),
+})
+const listFilter = computed({
+  get: () => {
+    const value = routeQueryValue('list')
+    return listStore.lists.some((list) => list.id === value) ? value : 'all'
+  },
+  set: (value: string) => updateRouteQuery('list', value),
+})
+const dueDateFilter = computed<SearchDueDateFilter>({
+  get: () => {
+    const value = routeQueryValue('due')
+    return isDueDateFilter(value) ? value : 'all'
+  },
+  set: (value) => updateRouteQuery('due', value),
+})
+const hasActiveFilters = computed(() =>
+  statusFilter.value !== 'all' || listFilter.value !== 'all' || dueDateFilter.value !== 'all',
+)
+
+const matchingStepsByTaskId = computed(() => {
+  const matches = new Map<string, string[]>()
+  if (!normalizedQuery.value) return matches
+
+  for (const step of taskStore.allSteps) {
+    if (!step.title.toLocaleLowerCase('sv-SE').includes(normalizedQuery.value)) continue
+    const taskMatches = matches.get(step.taskId) ?? []
+    taskMatches.push(step.title)
+    matches.set(step.taskId, taskMatches)
+  }
+  return matches
+})
+const matchingStepTitles = (taskId: string) => matchingStepsByTaskId.value.get(taskId)?.join(', ')
+
+const filterableTasks = computed(() => {
+  if (!normalizedQuery.value) return hasActiveFilters.value ? taskStore.tasks : []
   return taskStore.tasks.filter((task) => {
     const searchableText = [
       task.title,
@@ -31,11 +85,16 @@ const textMatchingTasks = computed(() => {
       ...(task.tags ?? []),
       taskListName(task.listId),
     ].join(' ').toLocaleLowerCase('sv-SE')
-    return searchableText.includes(normalizedQuery.value)
+    return searchableText.includes(normalizedQuery.value) || matchingStepsByTaskId.value.has(task.id)
   })
 })
-const matchingTasks = computed(() => filterTasksByPriority(textMatchingTasks.value, priorityFilter.value))
-const matchingTaskPriorityCounts = computed(() => countTaskPriorities(textMatchingTasks.value))
+const structurallyFilteredTasks = computed(() => filterTasksForSearch(filterableTasks.value, {
+  listId: listFilter.value,
+  status: statusFilter.value,
+  dueDate: dueDateFilter.value,
+}))
+const matchingTasks = computed(() => filterTasksByPriority(structurallyFilteredTasks.value, priorityFilter.value))
+const matchingTaskPriorityCounts = computed(() => countTaskPriorities(structurallyFilteredTasks.value))
 
 const matchingLists = computed(() => {
   if (!normalizedQuery.value) return []
@@ -49,7 +108,7 @@ const matchingTags = computed(() => {
 })
 
 const updateSearch = (value: string) => {
-  void router.replace({ name: 'search', query: value ? { q: value } : {} })
+  updateRouteQuery('q', value)
 }
 
 const closeSearch = () => {
@@ -99,18 +158,47 @@ onMounted(async () => {
             <p class="text-xs font-semibold uppercase tracking-wide text-[#2564cf] dark:text-blue-400">Sökresultat</p>
             <h1 class="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">{{ query ? `Resultat för “${query}”` : 'Sök i To Do' }}</h1>
           </div>
-          <span v-if="query" class="text-sm text-slate-500 dark:text-slate-400">{{ matchingTasks.length }} uppgifter</span>
+          <span v-if="query || hasActiveFilters" class="text-sm text-slate-500 dark:text-slate-400">{{ matchingTasks.length }} uppgifter</span>
+        </div>
+
+        <div class="mt-5 grid gap-3 sm:grid-cols-3">
+          <label class="grid gap-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+            Lista
+            <select v-model="listFilter" aria-label="Filtrera på lista" class="min-h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-900">
+              <option value="all">Alla listor</option>
+              <option v-for="list in listStore.lists" :key="list.id" :value="list.id">{{ list.name }}</option>
+            </select>
+          </label>
+          <label class="grid gap-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+            Status
+            <select v-model="statusFilter" aria-label="Filtrera på status" class="min-h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-900">
+              <option value="all">Alla statusar</option>
+              <option value="todo">Att göra</option>
+              <option value="inProgress">Pågår</option>
+              <option value="completed">Slutförd</option>
+            </select>
+          </label>
+          <label class="grid gap-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+            Förfallodatum
+            <select v-model="dueDateFilter" aria-label="Filtrera på förfallodatum" class="min-h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-900">
+              <option value="all">Alla datum</option>
+              <option value="overdue">Försenade</option>
+              <option value="today">Idag</option>
+              <option value="upcoming">Kommande</option>
+              <option value="noDate">Utan datum</option>
+            </select>
+          </label>
         </div>
 
         <TaskPriorityFilter
-          v-if="normalizedQuery && textMatchingTasks.length"
+          v-if="structurallyFilteredTasks.length"
           v-model="priorityFilter"
           class="mt-5"
           :counts="matchingTaskPriorityCounts"
-          :total="textMatchingTasks.length"
+          :total="structurallyFilteredTasks.length"
         />
 
-        <p v-if="!query" class="mt-10 rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">Börja skriva för att söka bland uppgifter, taggar och listor.</p>
+        <p v-if="!query && !hasActiveFilters" class="mt-10 rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">Börja skriva eller välj filter för att söka bland uppgifter, delsteg, taggar och listor.</p>
         <p v-else-if="!matchingTasks.length && !matchingLists.length && !matchingTags.length" class="mt-10 rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">Inga matchande resultat.</p>
 
         <section v-if="matchingTasks.length" class="mt-7" aria-labelledby="search-tasks-heading">
@@ -120,7 +208,7 @@ onMounted(async () => {
               <span class="grid size-6 shrink-0 place-items-center rounded-full border" :class="isTaskCompleted(task) ? 'border-[#2564cf] bg-[#2564cf] text-white' : 'border-slate-400 text-transparent'"><Check v-if="isTaskCompleted(task)" :size="14" aria-hidden="true" /></span>
               <span class="min-w-0 flex-1">
                 <span class="block truncate text-sm" :class="{ 'text-slate-400 line-through dark:text-slate-500': isTaskCompleted(task) }">{{ task.title }}</span>
-                <span class="block truncate text-xs text-slate-500 dark:text-slate-400">{{ taskListName(task.listId) }} · {{ taskPriorityLabel(getTaskPriority(task)) }} prioritet<span v-if="task.tags?.length"> · #{{ task.tags.join(' #') }}</span></span>
+                <span class="block truncate text-xs text-slate-500 dark:text-slate-400">{{ taskListName(task.listId) }} · {{ taskPriorityLabel(getTaskPriority(task)) }} prioritet<span v-if="task.tags?.length"> · #{{ task.tags.join(' #') }}</span><span v-if="matchingStepTitles(task.id)"> · Delsteg: {{ matchingStepTitles(task.id) }}</span></span>
               </span>
             </button>
           </div>

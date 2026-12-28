@@ -2,7 +2,7 @@
 
 En modern, responsiv och offline-first att-göra-app inspirerad av Microsoft To Do. Appen erbjuder en ren, intuitiv användarupplevelse för att hantera uppgifter, listor, mappar och delsteg.
 
-![Vue 3](https://img.shields.io/badge/Vue-3-brightgreen) ![Firebase](https://img.shields.io/badge/Firebase-12.13.0-orange) ![Pinia](https://img.shields.io/badge/Pinia-3.0.4-yellow) ![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-blue)
+![Vue 3](https://img.shields.io/badge/Vue-3-brightgreen) ![Firebase](https://img.shields.io/badge/Firebase-12.19.0-orange) ![Pinia](https://img.shields.io/badge/Pinia-3.0.4-yellow) ![TypeScript](https://img.shields.io/badge/TypeScript-6.0.3-blue)
 
 ## 📌 Funktioner
 
@@ -39,6 +39,11 @@ En modern, responsiv och offline-first att-göra-app inspirerad av Microsoft To 
   - Imorgon
   - Senare
 
+### 🔎 Sökning
+- Sök i uppgiftstitlar, anteckningar, taggar, listor och delsteg
+- Filtrera uppgifter på lista, status, förfallodatum och prioritet
+- Sökfilter sparas i URL:en och kan bokmärkas
+
 ### 🔔 Notiser
 - **Pushpåminnelser**: Få uppgiftsnotiser även när PWA:n inte är öppen, i webbläsare och på enheter som stöder Web Push
 - **Enhetsbaserat samtycke**: Aktivera eller stäng av notiser separat för varje installation under Inställningar
@@ -47,9 +52,8 @@ En modern, responsiv och offline-first att-göra-app inspirerad av Microsoft To 
 
 Push kräver att användaren tillåter notiser och att enheten/webbläsaren kan ta emot Web Push. Leverans kan påverkas av nätverk, operativsystem och batteriinställningar.
 
-### 🌐 Internationell support
-- **Flerspråkig**: Stöd för Svenska och Engelska
-- **Språkinställningar**: Välj språk i inställningar
+### 🌐 Språk
+- Gränssnittet är för närvarande endast på svenska. Engelskt gränssnitt och språkval är inte implementerade.
 
 ### 🎨 Design & Användarupplevelse
 - **Responsiv design**: Optimerad för mobil, surfplatta och desktop
@@ -60,7 +64,6 @@ Push kräver att användaren tillåter notiser och att enheten/webbläsaren kan 
 
 ### ⚙️ Inställningar
 - **Profilhantering**: Visa användarinformation
-- **Språkinställningar**: Välj mellan Svenska och Engelska
 - **Notiser för påminnelser**: Hantera pushbehörighet och registrering för den aktuella enheten
 - **Utloggning**: Säker utloggning
 
@@ -68,7 +71,7 @@ Push kräver att användaren tillåter notiser och att enheten/webbläsaren kan 
 - **PWA (Progressive Web App)**: Installera som app på din enhet
 - **Formulärvalidering**: Klient-sida validering
 - **Felhantering**: Robust felhantering med användarvänliga meddelanden
-- **Lokal lagring**: Sparar inställningar som sidomeny-status och språkval
+- **Lokal lagring**: Sparar lokala appinställningar som sidomenyns status
 
 ---
 

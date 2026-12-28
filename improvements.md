@@ -1,21 +1,20 @@
 # Produktförbättringar och refaktoreringar
 
-Den här listan bygger på en genomgång av kodbasen på version 1.17.0. Den skiljer på sådant som saknas, sådant som redan finns men behöver kompletteras och interna refaktoreringar. Prioriteringen väger användarnytta, datatillförlitlighet och genomförbarhet.
+Den här listan bygger på en genomgång av kodbasen på version 1.18.0. Den skiljer på sådant som saknas, sådant som redan finns men behöver kompletteras och interna refaktoreringar. Prioriteringen väger användarnytta, datatillförlitlighet och genomförbarhet.
 
 ## Nuläge: funktioner som redan finns
 
 Förslagen nedan ska bygga vidare på befintligt beteende, inte återinföra redan levererade funktioner:
 
-- Global sökning söker i uppgiftstitlar, anteckningar, taggar och listnamn. Resultaten omfattar även listor och taggar, och uppgifter kan filtreras på prioritet.
+- Global sökning söker i uppgiftstitlar, anteckningar, taggar, listnamn och delsteg. Uppgifter kan filtreras på lista, status, förfallodatum och prioritet; filter finns kvar i URL:en.
 - Uppgifter har prioritet, status, arkivering, Min dag, taggar, delsteg, externa länkar, relaterade uppgifter och flera påminnelser.
 - Listor och mappar har sortering och egna visningsinställningar. Uppgifter och delsteg kan sorteras med drag-and-drop.
 - Inställningar har grundläggande JSON-import, JSON-export och återställning av säkerhetskopia.
 - Det finns stöd för offline-cache, optimistiska ändringar, lokala påminnelser och serverhanterade pushpåminnelser.
 
-Kvarvarande luckor i nuvarande implementation:
+Kvarvarande produktluckor i nuvarande implementation:
 
-- Sökningen omfattar inte delsteg eller strukturerade filter för datum, status och lista.
-- Översättningsordboken finns i `src/i18n/index.ts`, men den används inte av gränssnittet. README:s påstående om ett fungerande svenskt/engelskt gränssnitt behöver därför antingen realiseras eller korrigeras.
+- Gränssnittet är endast på svenska. Engelskt gränssnitt och språkval stöds inte; README beskriver nu detta korrekt.
 
 ## Prioritet 1: datatillförlitlighet och daglig användning
 
@@ -60,9 +59,9 @@ Gör Min dag användbar som en daglig plan, inte en beständig markering som lä
 
 Bygg vidare på befintlig sökning i [SearchView.vue](src/views/SearchView.vue).
 
-- Ta med delsteg och visa vilken del av uppgiften som matchade.
-- Lägg till filter för lista, status, förfallodatum, arkiverade/slutförda uppgifter och prioritet.
-- Gruppera resultat per lista och behåll filter i URL:en så att en sökning kan delas eller bokmärkas.
+- **Status: delvis genomfört i 1.18.0.** Sökningen omfattar delsteg och filter för lista, status och förfallodatum; söktext och filter finns kvar i URL:en. Träffande delsteg visas vid uppgiften.
+- Lägg till filter för arkiverade/slutförda uppgifter.
+- Gruppera resultat per lista.
 - Låt användaren spara återanvändbara filter som egna smarta vyer.
 - Lägg till en tangentbordsgenväg till sökfältet och tydlig återställning av filter.
 
@@ -147,9 +146,9 @@ Settings-vyn hanterar profil, taggnamn, notiser, lokala inställningar, uppdater
 
 Påminnelsetyper och normalisering finns på både klient- och Functions-sidan. Definiera ett litet gemensamt, Firebase-oberoende schema/valideringskontrakt eller kontraktstester som säkerställer att båda sidor tolkar äldre och nya påminnelseformat likadant.
 
-### G. Slutför och gör lokaliseringen verifierbar
+### G. Lokalisering om flerspråkighet blir ett produktkrav
 
-Koppla `useI18n` till UI:t och inställningarna, eller ta bort den oanvända ordboken om språkval inte ska stödjas. Lägg till test som verifierar att alla översättningsnycklar finns för samtliga språk och att valt språk består efter omladdning.
+Gränssnittet är för närvarande endast på svenska och den oanvända översättningsordboken är borttagen. Om engelska blir ett krav, inför en komplett lokaliseringslösning för hela gränssnittet och verifiera nyckeltäckning samt att språkval består efter omladdning; en liten fristående ordbok räcker inte.
 
 ### H. Gör lint-valideringen icke-muterande
 
@@ -162,8 +161,8 @@ Koppla `useI18n` till UI:t och inställningarna, eller ta bort den oanvända ord
 ## Rekommenderad ordning
 
 1. Klart i 1.17.0: skydda återställning/ångra mot dataförlust och verifiera round-trip samt att ogiltiga importer inte ger sidoeffekter.
-2. Gör översättningar och dokumenterade språkval konsekventa.
-3. Förbättra sökning med delsteg och sparade filter.
+2. Utöka sökningen med gruppering, sparade filter och genvägar.
+3. Ta fram en fullständig lokaliseringslösning om engelskt gränssnitt blir ett krav.
 4. Lägg till återkommande uppgifter och tydlig daglig överföring.
 5. Bygg snabbregistrering, mallar och massåtgärder efter att task- och backup-kontrakten är stabila.
 6. Dela upp store/vyer inkrementellt med regressionstester; behandla samarbete som ett eget arkitekturprojekt.
