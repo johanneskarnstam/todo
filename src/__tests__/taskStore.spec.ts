@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { Timestamp } from 'firebase/firestore'
 import { useListStore } from '@/stores/listStore'
 import { useTaskStore } from '@/stores/taskStore'
+import { useToastStore } from '@/stores/toastStore'
 
 const firestoreMocks = vi.hoisted(() => ({
   addDoc: vi.fn(),
@@ -524,6 +525,93 @@ describe('useTaskStore', () => {
 
     await store.unlinkTasks('task-1', 'task-2')
     expect(store.tasks.map((item) => item.relatedTaskIds)).toEqual([undefined, undefined])
+  })
+
+  it('restores all task metadata and deleted steps when undo is selected', async () => {
+    const createdAt = new Timestamp(1_765_000_000, 123_000_000)
+    const dueDate = new Timestamp(1_766_000_000, 456_000_000)
+    const batch = {
+      set: vi.fn(),
+      update: vi.fn(),
+      delete: vi.fn(),
+      commit: vi.fn().mockResolvedValue(undefined),
+    }
+    firestoreMocks.writeBatch.mockReturnValue(batch)
+    const store = useTaskStore()
+    store.tasks.push(
+      {
+        id: 'task-1',
+        listId: 'list-1',
+        title: 'Restore every field',
+        completed: false,
+        status: 'inProgress',
+        important: true,
+        priority: 'urgent',
+        myDay: true,
+        dueDate,
+        dueTimeZone: 'Europe/Stockholm',
+        reminders: [{ mode: 'relative', offsetMinutes: 60 }],
+        note: '',
+        externalUrls: ['https://example.com/plan'],
+        relatedTaskIds: ['task-2'],
+        tags: ['arbete'],
+        archived: true,
+        createdAt,
+      },
+      {
+        id: 'task-2',
+        listId: 'list-1',
+        title: 'Related task',
+        completed: false,
+        important: false,
+        myDay: false,
+        relatedTaskIds: ['task-1'],
+        createdAt,
+      },
+    )
+    store.allSteps.push({
+      id: 'step-1',
+      taskId: 'task-1',
+      title: 'Restore this step',
+      completed: true,
+      createdAt,
+      order: 2,
+    })
+
+    await store.deleteTask('task-1')
+    expect(store.allSteps).toEqual([])
+    useToastStore().toasts[0]?.action?.()
+
+    await vi.waitFor(() => expect(store.allSteps).toHaveLength(1))
+
+    expect(batch.set).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      listId: 'list-1',
+      title: 'Restore every field',
+      completed: false,
+      status: 'inProgress',
+      important: true,
+      priority: 'urgent',
+      myDay: true,
+      dueDate,
+      dueTimeZone: 'Europe/Stockholm',
+      reminders: [{ mode: 'relative', offsetMinutes: 60 }],
+      note: '',
+      externalUrls: ['https://example.com/plan'],
+      relatedTaskIds: ['task-2'],
+      tags: ['arbete'],
+      archived: true,
+      createdAt,
+    }))
+    expect(batch.set.mock.calls[0]?.[1]).not.toHaveProperty('order')
+    expect(store.allSteps).toEqual([{
+      id: 'step-1',
+      taskId: 'task-1',
+      title: 'Restore this step',
+      completed: true,
+      createdAt,
+      order: 2,
+    }])
+    expect(store.tasks.find((task) => task.id === 'task-2')?.relatedTaskIds).toEqual(['task-1'])
   })
 
   it('rolls back both task links when the Firestore batch is rejected', async () => {

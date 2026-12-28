@@ -146,6 +146,17 @@ describe('useListStore', () => {
     expect(firestoreMocks.setDoc).not.toHaveBeenCalled()
   })
 
+  it('rolls back a folder when Firestore rejects creation', async () => {
+    firestoreMocks.setDoc.mockRejectedValueOnce(new Error('folder write failed'))
+    const store = useListStore()
+
+    const createdFolder = await store.createFolder({ name: 'Backup folder', order: 3 })
+
+    expect(createdFolder).toBeUndefined()
+    expect(store.folders).toEqual([])
+    expect(store.error).toBe('folder write failed')
+  })
+
   it('keeps Att göra available when Firestore and cache are unavailable', async () => {
     firestoreMocks.getDocs.mockRejectedValue(new Error('offline'))
     firestoreMocks.getDocsFromCache.mockRejectedValue(new Error('offline'))

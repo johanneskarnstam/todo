@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ArrowLeft, BookOpen, ChevronDown, Download, History, LogOut, RefreshCw, Trash2 } from '@lucide/vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -18,12 +18,12 @@ import { useAppUpdate } from '@/composables/useAppUpdate'
 import type { List, RelativeReminder, TaskPriority, TaskStatus } from '@/types'
 import { normalizeTag, normalizeTags } from '@/utils/taskTags'
 import { isTaskPriority } from '@/utils/taskPriority'
+import { DEFAULT_LIST_ID } from '@/stores/listStore'
+import { parseTaskBackup, serializeTaskBackup, type ParsedTaskBackup } from '@/utils/taskBackup'
 import { releaseNotes } from '@/releaseNotes'
 
 interface ImportedTask {
   title: string
-  sourceTaskId?: string
-  sourceListId?: string
   completed?: boolean
   status?: TaskStatus
   important?: boolean
@@ -77,6 +77,7 @@ const importListId = ref('')
 const newImportListName = ref('')
 const importJson = ref('')
 const importMode = ref<'tasks' | 'backup'>('tasks')
+const pendingBackup = ref<ParsedTaskBackup | null>(null)
 const isImporting = ref(false)
 const importError = ref('')
 const isImportFormatOpen = ref(false)
@@ -87,6 +88,10 @@ const editingTag = ref<string | null>(null)
 const editedTagName = ref('')
 const tagError = ref('')
 const availableTags = computed(() => [...new Set(taskStore.tasks.flatMap((task) => task.tags ?? []))].sort())
+
+watch([importMode, importJson], () => {
+  pendingBackup.value = null
+})
 
 onMounted(async () => {
   await Promise.all([listStore.fetchLists(), taskStore.fetchTasks()])
@@ -169,15 +174,13 @@ const refreshData = async () => {
 }
 
 const exportData = () => {
-  const payload = JSON.stringify({
-    formatVersion: 2,
-    exportedAt: new Date().toISOString(),
+  const payload = serializeTaskBackup({
     preferences: preferences.value,
     folders: listStore.folders,
     lists: listStore.lists,
     tasks: taskStore.tasks,
     steps: taskStore.allSteps,
-  }, null, 2)
+  })
   const url = URL.createObjectURL(new Blob([payload], { type: 'application/json' }))
   const link = document.createElement('a')
   link.href = url
@@ -207,17 +210,138 @@ const loadImportFile = async (event: Event) => {
   }
 }
 
+const backupListSettings = (list: List): Partial<Pick<List,
+  'themeColor' | 'sortMode' | 'newTasksFirst' | 'showCompletedTasks' |
+  'archiveCompletedTasks' | 'confirmDeletes' | 'showStepsByDefault' |
+  'viewMode' | 'taskStatusMode'>> => ({
+  ...(list.themeColor !== undefined ? { themeColor: list.themeColor } : {}),
+  ...(list.sortMode !== undefined ? { sortMode: list.sortMode } : {}),
+  ...(list.newTasksFirst !== undefined ? { newTasksFirst: list.newTasksFirst } : {}),
+  ...(list.showCompletedTasks !== undefined ? { showCompletedTasks: list.showCompletedTasks } : {}),
+  ...(list.archiveCompletedTasks !== undefined ? { archiveCompletedTasks: list.archiveCompletedTasks } : {}),
+  ...(list.confirmDeletes !== undefined ? { confirmDeletes: list.confirmDeletes } : {}),
+  ...(list.showStepsByDefault !== undefined ? { showStepsByDefault: list.showStepsByDefault } : {}),
+  ...(list.viewMode !== undefined ? { viewMode: list.viewMode } : {}),
+  ...(list.taskStatusMode !== undefined ? { taskStatusMode: list.taskStatusMode } : {}),
+})
+
+const formatBackupCounts = (backup: ParsedTaskBackup) => {
+  const folders = backup.folders.length
+  const lists = backup.lists.length
+  const tasks = backup.tasks.length
+  const steps = backup.steps.length
+  return `${folders} ${folders === 1 ? 'mapp' : 'mappar'}, ${lists} ${lists === 1 ? 'lista' : 'listor'}, ${tasks} ${tasks === 1 ? 'uppgift' : 'uppgifter'} och ${steps} delsteg`
+}
+
+const applyBackup = async (backup: ParsedTaskBackup) => {
+  const folderIds = new Map<string, string>()
+  for (const folder of backup.folders) {
+    const createdFolder = await listStore.createFolder({ name: folder.name, order: folder.order })
+    if (!createdFolder || listStore.error) {
+      throw new Error(`Mappen "${folder.name}" kunde inte återställas: ${listStore.error ?? 'okänt fel'}`)
+    }
+    folderIds.set(folder.id, createdFolder.id)
+  }
+
+  const listIds = new Map<string, string>([[DEFAULT_LIST_ID, DEFAULT_LIST_ID]])
+  for (const list of backup.lists) {
+    const settings = backupListSettings(list)
+    if (list.id === DEFAULT_LIST_ID) {
+      const { themeColor: _themeColor, ...defaultSettings } = settings
+      await listStore.updateList(DEFAULT_LIST_ID, defaultSettings)
+      if (listStore.error) {
+        throw new Error(`Inställningarna för standardlistan kunde inte återställas: ${listStore.error}`)
+      }
+      continue
+    }
+
+    const createdList = await listStore.createList({
+      name: list.name,
+      icon: list.icon,
+      order: list.order,
+      createdAt: list.createdAt,
+      ...(list.folderId ? { folderId: folderIds.get(list.folderId) } : {}),
+    })
+    if (!createdList || listStore.error) {
+      throw new Error(`Listan "${list.name}" kunde inte återställas: ${listStore.error ?? 'okänt fel'}`)
+    }
+    listIds.set(list.id, createdList.id)
+    await listStore.updateList(createdList.id, settings)
+    if (listStore.error) {
+      throw new Error(`Inställningarna för listan "${list.name}" kunde inte återställas: ${listStore.error}`)
+    }
+  }
+
+  const taskIds = new Map<string, string>()
+  for (const task of backup.tasks) {
+    const createdTask = await taskStore.createTask({
+      listId: listIds.get(task.listId) ?? DEFAULT_LIST_ID,
+      title: task.title,
+      createdAt: task.createdAt,
+      order: task.order,
+      completed: task.completed,
+      status: task.status,
+      important: task.important,
+      priority: task.priority,
+      myDay: task.myDay,
+      dueDate: task.dueDate,
+      dueTimeZone: task.dueTimeZone,
+      reminders: task.reminders,
+      note: task.note,
+      tags: task.tags,
+      externalUrls: task.externalUrls,
+      archived: task.archived,
+    })
+    if (!createdTask || taskStore.error) {
+      throw new Error(`Uppgiften "${task.title}" kunde inte återställas: ${taskStore.error ?? 'okänt fel'}`)
+    }
+    taskIds.set(task.id, createdTask.id)
+  }
+
+  for (const task of backup.tasks) {
+    const taskId = taskIds.get(task.id)
+    for (const linkedTaskSourceId of task.relatedTaskIds ?? []) {
+      if (task.id.localeCompare(linkedTaskSourceId) >= 0) continue
+      const linkedTaskId = taskIds.get(linkedTaskSourceId)
+      if (!taskId || !linkedTaskId) throw new Error(`Länken från "${task.title}" kunde inte återställas.`)
+      await taskStore.linkTasks(taskId, linkedTaskId)
+      if (taskStore.error) {
+        throw new Error(`Länkar för "${task.title}" kunde inte återställas: ${taskStore.error}`)
+      }
+    }
+  }
+
+  for (const step of backup.steps) {
+    const taskId = taskIds.get(step.taskId)
+    if (!taskId) throw new Error(`Delsteget "${step.title}" saknar en återställd uppgift.`)
+    const createdStep = await taskStore.createStep({
+      taskId,
+      title: step.title,
+      completed: step.completed,
+      createdAt: step.createdAt,
+      order: step.order,
+    })
+    if (!createdStep || taskStore.error) {
+      throw new Error(`Delsteget "${step.title}" kunde inte återställas: ${taskStore.error ?? 'okänt fel'}`)
+    }
+  }
+
+  if (Object.keys(backup.preferences ?? {}).length) {
+    preferences.value = { ...preferences.value, ...backup.preferences }
+  }
+}
+
 const importTasks = async () => {
   statusMessage.value = ''
   importError.value = ''
 
-  const createNewList = importListId.value === CREATE_NEW_LIST_OPTION
+  const createNewList = importMode.value === 'tasks' && importListId.value === CREATE_NEW_LIST_OPTION
   const requestedListName = newImportListName.value.trim()
-  if (createNewList && !requestedListName) {
+  if (importMode.value === 'tasks' && createNewList && !requestedListName) {
     importError.value = 'Ange ett namn på den nya listan.'
     return
   }
-  if (!createNewList && (!importListId.value || !listStore.lists.some((list) => list.id === importListId.value))) {
+  if (importMode.value === 'tasks' && !createNewList && (!importListId.value || !listStore.lists.some((list) => list.id === importListId.value))) {
     importError.value = 'Välj en lista att importera uppgifterna till.'
     return
   }
@@ -234,63 +358,45 @@ const importTasks = async () => {
     return
   }
 
-  const backup = !Array.isArray(parsed) && isJsonObject(parsed) && Array.isArray(parsed.tasks)
-  const backupPayload = backup
-    ? parsed as { tasks: unknown[]; lists?: unknown[]; folders?: unknown[]; steps?: unknown[] }
-    : null
-  if (importMode.value === 'backup' && (!backupPayload || !Array.isArray(backupPayload.lists))) {
-    importError.value = 'Säkerhetskopian måste innehålla listor och uppgifter.'
+  if (importMode.value === 'backup') {
+    let backup: ParsedTaskBackup
+    if (pendingBackup.value) {
+      backup = pendingBackup.value
+    } else {
+      try {
+        backup = parseTaskBackup(parsed)
+      } catch (backupError) {
+        importError.value = backupError instanceof Error ? backupError.message : 'Säkerhetskopian är ogiltig.'
+        return
+      }
+      pendingBackup.value = backup
+      return
+    }
+
+    isImporting.value = true
+    try {
+      await Promise.all([listStore.fetchLists(), taskStore.fetchTasks()])
+      if (listStore.error || !listStore.isLoaded) {
+        throw new Error(listStore.error ?? 'Listorna kunde inte läsas in inför återställningen.')
+      }
+      if (taskStore.error || !taskStore.isLoaded) {
+        throw new Error(taskStore.error ?? 'Uppgifterna kunde inte läsas in inför återställningen.')
+      }
+
+      await applyBackup(backup)
+      pendingBackup.value = null
+      statusMessage.value = `Säkerhetskopian återställd: ${formatBackupCounts(backup)}.`
+    } catch (restoreError) {
+      pendingBackup.value = null
+      const message = restoreError instanceof Error ? restoreError.message : 'okänt fel'
+      importError.value = `Återställningen avbröts. ${message} Poster som redan hunnit sparas kan behöva tas bort manuellt.`
+    } finally {
+      isImporting.value = false
+    }
     return
   }
 
-  const backupListIds = new Map<string, string>()
-  if (importMode.value === 'backup' && backupPayload) {
-    if (backupPayload && 'preferences' in backupPayload && isJsonObject((backupPayload as { preferences?: unknown }).preferences)) {
-      const importedPreferences = (backupPayload as { preferences: Record<string, unknown> }).preferences
-      preferences.value = {
-        ...preferences.value,
-        theme: importedPreferences.theme === 'dark' || importedPreferences.theme === 'system' ? importedPreferences.theme : 'light',
-        notifications: typeof importedPreferences.notifications === 'boolean' ? importedPreferences.notifications : preferences.value.notifications,
-        taskSort: importedPreferences.taskSort === 'created' || importedPreferences.taskSort === 'dueDate' || importedPreferences.taskSort === 'priority'
-          ? importedPreferences.taskSort
-          : 'manual',
-        confirmDeletes: typeof importedPreferences.confirmDeletes === 'boolean' ? importedPreferences.confirmDeletes : preferences.value.confirmDeletes,
-      }
-    }
-    const backupFolders = Array.isArray(backupPayload.folders) ? backupPayload.folders : []
-    const folderIds = new Map<string, string>()
-    for (const row of backupFolders) {
-      if (!isJsonObject(row) || typeof row.id !== 'string' || typeof row.name !== 'string') continue
-      const folder = await listStore.createFolder({ name: row.name })
-      if (folder) folderIds.set(row.id, folder.id)
-    }
-
-    for (const row of backupPayload.lists ?? []) {
-      if (!isJsonObject(row) || typeof row.id !== 'string' || typeof row.name !== 'string') continue
-      if (row.id === '__default__') {
-        backupListIds.set(row.id, '__default__')
-        continue
-      }
-      const createdList = await listStore.createList({
-        name: row.name,
-        icon: typeof row.icon === 'string' ? row.icon : 'list',
-        folderId: typeof row.folderId === 'string' ? folderIds.get(row.folderId) : undefined,
-      })
-      if (!createdList) continue
-      backupListIds.set(row.id, createdList.id)
-      const listSettings: Partial<Pick<List, 'themeColor' | 'sortMode' | 'newTasksFirst' | 'showCompletedTasks' | 'archiveCompletedTasks' | 'confirmDeletes' | 'showStepsByDefault' | 'viewMode' | 'taskStatusMode'>> = {}
-      for (const key of ['themeColor', 'sortMode', 'newTasksFirst', 'showCompletedTasks', 'archiveCompletedTasks', 'confirmDeletes', 'showStepsByDefault', 'viewMode', 'taskStatusMode'] as const) {
-        if (key in row) listSettings[key] = row[key] as never
-      }
-      if (Object.keys(listSettings).length) await listStore.updateList(createdList.id, listSettings)
-    }
-  }
-
-  const rows = Array.isArray(parsed)
-    ? parsed
-    : backup
-      ? backupPayload?.tasks ?? null
-      : null
+  const rows = Array.isArray(parsed) ? parsed : null
 
   if (!rows?.length) {
     importError.value = 'JSON-filen måste innehålla en lista med uppgifter.'
@@ -313,11 +419,6 @@ const importTasks = async () => {
       importError.value = `Uppgift ${index + 1} saknar en titel.`
       return
     }
-    if (importMode.value === 'backup' && (typeof row.listId !== 'string' || !backupListIds.has(row.listId))) {
-      importError.value = `Uppgift ${index + 1} hänvisar till en okänd lista.`
-      return
-    }
-
     for (const field of ['completed', 'important', 'myDay'] as const) {
       if (field in row && typeof row[field] !== 'boolean') {
         importError.value = `Fältet ${field} i uppgift ${index + 1} måste vara true eller false.`
@@ -367,8 +468,6 @@ const importTasks = async () => {
 
     importedTasks.push({
       title,
-      ...(typeof row.id === 'string' ? { sourceTaskId: row.id } : {}),
-      ...(typeof row.listId === 'string' && backupListIds.has(row.listId) ? { sourceListId: backupListIds.get(row.listId) } : {}),
       ...(typeof row.completed === 'boolean' ? { completed: row.completed } : {}),
       ...(row.status === 'todo' || row.status === 'inProgress' || row.status === 'completed' ? { status: row.status } : {}),
       ...(typeof row.important === 'boolean' ? { important: row.important } : {}),
@@ -393,7 +492,6 @@ const importTasks = async () => {
 
     let targetListId = importListId.value
     let targetListName = listStore.lists.find((list) => list.id === targetListId)?.name ?? 'listan'
-    if (importMode.value === 'backup') targetListName = 'säkerhetskopian'
     if (createNewList) {
       const createdList = await listStore.createList({ name: requestedListName })
       if (!createdList || listStore.error) {
@@ -405,11 +503,10 @@ const importTasks = async () => {
     }
 
     let importedCount = 0
-    const importedTaskIds = new Map<string, string>()
     for (let index = 0; index < importedTasks.length; index += 20) {
       const batch = importedTasks.slice(index, index + 20)
       const results = await Promise.all(batch.map((task) => taskStore.createTask({
-        listId: task.sourceListId ?? targetListId,
+        listId: targetListId,
         title: task.title,
         completed: task.completed,
         status: task.status,
@@ -423,19 +520,7 @@ const importTasks = async () => {
         tags: task.tags,
         archived: task.archived,
       })))
-      results.forEach((result, index) => {
-        const sourceTaskId = batch[index]?.sourceTaskId
-        if (sourceTaskId && result?.id) importedTaskIds.set(sourceTaskId, result.id)
-      })
       importedCount += results.filter(Boolean).length
-    }
-
-    if (importMode.value === 'backup' && backupPayload && Array.isArray(backupPayload.steps)) {
-      for (const row of backupPayload.steps) {
-        if (!isJsonObject(row) || typeof row.taskId !== 'string' || typeof row.title !== 'string') continue
-        const taskId = importedTaskIds.get(row.taskId)
-        if (taskId) await taskStore.createStep({ taskId, title: row.title, completed: row.completed === true })
-      }
     }
 
     if (importedCount) {
@@ -582,9 +667,17 @@ const handleLogout = async () => {
         <textarea id="import-json" v-model="importJson" class="mt-1 min-h-40 w-full resize-y rounded-lg border border-slate-200 bg-white p-3 font-mono text-xs text-slate-700 outline-none focus:border-[#2564cf] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200" placeholder='[{ "title": "Handla mjölk" }]' :disabled="isImporting" />
         <label class="mt-3 block text-sm text-slate-700 dark:text-slate-200" for="import-file">Eller fyll textfältet från JSON-fil</label>
         <input id="import-file" class="mt-1 block w-full text-sm text-slate-600 file:mr-3 file:min-h-9 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:text-sm file:font-medium file:text-slate-700 hover:file:bg-slate-200 dark:text-slate-300 dark:file:bg-slate-800 dark:file:text-slate-200 dark:hover:file:bg-slate-700" type="file" accept=".json,application/json" :disabled="isImporting" @change="loadImportFile" />
+        <div v-if="pendingBackup" class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100" role="status">
+          <p class="font-medium">Förhandsgranska säkerhetskopian</p>
+          <p>{{ formatBackupCounts(pendingBackup) }}.</p>
+          <p class="mt-1">Befintliga uppgifter och listor tas inte bort. Standardlistans inställningar och appinställningar i säkerhetskopian uppdateras. Ett skrivfel kan innebära att återställningen blir delvis genomförd.</p>
+        </div>
         <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">Titel är obligatorisk. Anteckning, datum, påminnelse, taggar, status och arkiveringsläge kan importeras. Högst 500 uppgifter per fil.</p>
         <button class="mt-3 min-h-10 rounded-lg bg-[#2564cf] px-4 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50" type="button" :disabled="isImporting || !importJson.trim()" @click="importTasks">
-          {{ isImporting ? 'Importerar...' : 'Importera uppgifter' }}
+          {{ isImporting ? 'Importerar...' : pendingBackup ? 'Återställ säkerhetskopia' : 'Importera uppgifter' }}
+        </button>
+        <button v-if="pendingBackup" class="ml-2 mt-3 min-h-10 rounded-lg border border-slate-300 px-4 text-sm dark:border-slate-600" type="button" :disabled="isImporting" @click="pendingBackup = null">
+          Avbryt återställning
         </button>
         <p v-if="isImporting" class="mt-2 text-sm text-slate-500 dark:text-slate-400" role="status">Importerar uppgifter...</p>
         <p v-if="importError" class="mt-2 text-sm text-red-700 dark:text-red-300" role="alert">{{ importError }}</p>

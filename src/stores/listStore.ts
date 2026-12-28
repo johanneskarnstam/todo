@@ -64,10 +64,13 @@ interface NewListInput {
   name: string
   folderId?: string
   icon?: string
+  order?: number
+  createdAt?: Timestamp
 }
 
 interface NewFolderInput {
   name: string
+  order?: number
 }
 
 type ListUpdate = Partial<Pick<List, 'name' | 'folderId' | 'icon' | 'order' | 'themeColor' | 'sortMode' | 'newTasksFirst' | 'showCompletedTasks' | 'archiveCompletedTasks' | 'confirmDeletes' | 'showStepsByDefault' | 'viewMode' | 'taskStatusMode'>>
@@ -258,8 +261,8 @@ export const useListStore = defineStore('lists', () => {
       name,
       ...(input.folderId ? { folderId: input.folderId } : {}),
       icon: input.icon ?? 'list',
-      order: lists.value.length,
-      createdAt: Timestamp.now(),
+      order: input.order ?? lists.value.length,
+      createdAt: input.createdAt ?? Timestamp.now(),
       sortMode: 'manual',
       newTasksFirst: true,
       showCompletedTasks: true,
@@ -303,7 +306,7 @@ export const useListStore = defineStore('lists', () => {
         showStepsByDefault: optimisticList.showStepsByDefault,
         viewMode: optimisticList.viewMode,
         taskStatusMode: optimisticList.taskStatusMode,
-        createdAt: serverTimestamp(),
+        createdAt: input.createdAt ?? serverTimestamp(),
       }))
       return optimisticList
     } catch (createError) {
@@ -323,7 +326,7 @@ export const useListStore = defineStore('lists', () => {
     const optimisticFolder: Folder = {
       id: optimisticId,
       name,
-      order: folders.value.length,
+      order: input.order ?? folders.value.length,
     }
 
     folders.value = sortByOrder([...folders.value, optimisticFolder])
@@ -342,8 +345,9 @@ export const useListStore = defineStore('lists', () => {
       }))
       return optimisticFolder
     } catch (createError) {
+      folders.value = folders.value.filter((folder) => folder.id !== optimisticId)
+      pendingFolderIds.delete(optimisticId)
       reportWriteError(createError, 'Mappen kunde inte skapas.')
-      return optimisticFolder
     }
   }
 

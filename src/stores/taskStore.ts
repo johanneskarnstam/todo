@@ -35,23 +35,29 @@ const prepareTask = (task: Task): Task => normalizeTask(normalizeTaskPriority(ta
 interface NewTaskInput {
   listId: string
   title: string
+  createdAt?: Timestamp
+  order?: number
   completed?: boolean
   status?: TaskStatus
   important?: boolean
   priority?: TaskPriority
   myDay?: boolean
-  dueDate?: string
+  dueDate?: Task['dueDate']
   dueTimeZone?: string
   reminder?: LegacyTaskReminder | null
   reminders?: TaskReminder[]
   note?: string
   tags?: string[]
+  externalUrls?: string[]
+  externalUrl?: string
   archived?: boolean
 }
 
 interface NewStepInput {
   taskId: string
   title: string
+  createdAt?: Timestamp
+  order?: number
   completed?: boolean
 }
 
@@ -318,6 +324,10 @@ export const useTaskStore = defineStore('tasks', () => {
 
     const status = input.status ?? (input.completed ? 'completed' : 'todo')
     const priority = input.priority ?? (input.important ? 'high' : 'normal')
+    const externalUrls = [...new Set([
+      ...(input.externalUrls ?? []),
+      ...(input.externalUrl ? [input.externalUrl] : []),
+    ].map((url) => url.trim()).filter(Boolean))]
     const optimisticId = `optimistic-${crypto.randomUUID()}`
     const listTasks = tasks.value.filter((task) => task.listId === input.listId)
     const newTasksFirst = listStore.lists.find((list) => list.id === input.listId)?.newTasksFirst ?? true
@@ -341,14 +351,15 @@ export const useTaskStore = defineStore('tasks', () => {
       important: isImportantPriority(priority),
       priority,
       myDay: input.myDay ?? false,
-      createdAt: Timestamp.now(),
-      order: taskOrder,
+      createdAt: input.createdAt ?? Timestamp.now(),
+      order: input.order ?? taskOrder,
       archived: input.archived ?? false,
       reminders: resolvedReminders,
       ...(input.dueDate ? { dueDate: input.dueDate } : {}),
       ...(input.dueTimeZone ? { dueTimeZone: input.dueTimeZone } : {}),
       ...(input.note !== undefined ? { note: input.note } : {}),
       ...(input.tags ? { tags: normalizeTags(input.tags) } : {}),
+      ...(externalUrls.length ? { externalUrls } : {}),
     }
 
     tasks.value = sortTasks([...tasks.value, optimisticTask])
@@ -377,12 +388,13 @@ export const useTaskStore = defineStore('tasks', () => {
         myDay: optimisticTask.myDay,
         order: optimisticTask.order,
         archived: optimisticTask.archived,
-        createdAt: serverTimestamp(),
+        createdAt: input.createdAt ?? serverTimestamp(),
         reminders: resolvedReminders,
         ...(optimisticTask.dueDate ? { dueDate: optimisticTask.dueDate } : {}),
         ...(optimisticTask.dueTimeZone ? { dueTimeZone: optimisticTask.dueTimeZone } : {}),
         ...(optimisticTask.note !== undefined ? { note: optimisticTask.note } : {}),
         ...(optimisticTask.tags ? { tags: optimisticTask.tags } : {}),
+        ...(optimisticTask.externalUrls ? { externalUrls: optimisticTask.externalUrls } : {}),
       }))
       tasks.value = tasks.value.map((task) =>
         task.id === optimisticId ? { ...optimisticTask, id: taskReference.id } : task,
@@ -606,8 +618,8 @@ export const useTaskStore = defineStore('tasks', () => {
       taskId: input.taskId,
       title,
       completed: input.completed ?? false,
-      createdAt: Timestamp.now(),
-      order: allSteps.value
+      createdAt: input.createdAt ?? Timestamp.now(),
+      order: input.order ?? allSteps.value
         .filter((step) => step.taskId === input.taskId)
         .reduce((max, step) => Math.max(max, step.order ?? 0), -1) + 1,
     }
@@ -622,7 +634,7 @@ export const useTaskStore = defineStore('tasks', () => {
         taskId: optimisticStep.taskId,
         title: optimisticStep.title,
         completed: optimisticStep.completed,
-        createdAt: serverTimestamp(),
+        createdAt: input.createdAt ?? serverTimestamp(),
         order: optimisticStep.order,
       }))
       allSteps.value = allSteps.value.map((step) =>
@@ -700,7 +712,7 @@ export const useTaskStore = defineStore('tasks', () => {
     }
   }
 
-  const restoreTask = async (task: Task, index: number) => {
+  const restoreTask = async (task: Task, index: number, deletedSteps: Step[]) => {
     if (tasks.value.some((item) => item.id === task.id)) return
     tasks.value.splice(Math.min(index, tasks.value.length), 0, task)
     tasks.value = sortTasks(tasks.value)
@@ -725,12 +737,15 @@ export const useTaskStore = defineStore('tasks', () => {
           myDay: task.myDay,
           archived: task.archived ?? false,
           ...(task.dueDate ? { dueDate: task.dueDate } : {}),
-          ...(task.note ? { note: task.note } : {}),
-          ...(task.externalUrls?.length ? { externalUrls: task.externalUrls } : {}),
-          ...(task.externalUrl ? { externalUrl: task.externalUrl } : {}),
+          ...(task.dueTimeZone ? { dueTimeZone: task.dueTimeZone } : {}),
+          reminders: normalizeTaskReminders(task),
+          ...(task.note !== undefined ? { note: task.note } : {}),
+          ...(task.externalUrls?.length || task.externalUrl
+            ? { externalUrls: [...new Set([...(task.externalUrls ?? []), ...(task.externalUrl ? [task.externalUrl] : [])])] }
+            : {}),
           ...(task.relatedTaskIds?.length ? { relatedTaskIds: task.relatedTaskIds } : {}),
           ...(task.tags?.length ? { tags: task.tags } : {}),
-          order: task.order,
+          ...(task.order !== undefined ? { order: task.order } : {}),
           createdAt: task.createdAt,
         })
         for (const linkedTask of linkedTasks) {
@@ -738,6 +753,10 @@ export const useTaskStore = defineStore('tasks', () => {
         }
         await trackWrite(() => batch.commit())
       }
+      allSteps.value = sortSteps([
+        ...allSteps.value.filter((step) => step.taskId !== task.id),
+        ...deletedSteps,
+      ])
     } catch (restoreError) {
       tasks.value = tasks.value.filter((item) => item.id !== task.id)
       for (const [linkedTaskId, relatedTaskIds] of previousLinks) {
@@ -756,6 +775,7 @@ export const useTaskStore = defineStore('tasks', () => {
     if (taskIndex < 0) return
 
     const [deletedTask] = tasks.value.splice(taskIndex, 1)
+    const deletedSteps = allSteps.value.filter((step) => step.taskId === taskId)
     const linkedTasks = tasks.value.filter((task) => task.relatedTaskIds?.includes(taskId))
     const previousLinks = new Map(linkedTasks.map((task) => [task.id, [...(task.relatedTaskIds ?? [])]]))
     for (const linkedTask of linkedTasks) {
@@ -777,7 +797,7 @@ export const useTaskStore = defineStore('tasks', () => {
       }
       allSteps.value = allSteps.value.filter((step) => step.taskId !== taskId)
       if (activeTaskId.value === taskId) setActiveTask(null)
-      toastStore.showAction('Uppgift borttagen', 'Ångra', () => void restoreTask(deletedTask, taskIndex))
+      toastStore.showAction('Uppgift borttagen', 'Ångra', () => void restoreTask(deletedTask, taskIndex, deletedSteps))
     } catch (deleteError) {
       tasks.value = sortTasks([...tasks.value, deletedTask])
       for (const linkedTask of linkedTasks) {

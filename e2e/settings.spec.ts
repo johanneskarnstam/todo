@@ -136,29 +136,123 @@ test('pastes JSON into a newly created list', async ({ page }) => {
   await expect(page.getByLabel('Uppgiftens förfallotid')).toHaveValue('09:15')
 })
 
-test('restores a full backup with list settings and subtasks', async ({ page }) => {
+test('previews and restores a full backup with task metadata and subtasks', async ({ page }) => {
   await page.goto('#/settings')
   const closeButton = page.getByRole('button', { name: 'Jag har sett detta' })
   if (await closeButton.count()) await closeButton.click()
 
   await page.getByLabel('Importtyp').selectOption('backup')
   await page.getByLabel('Klistra in JSON').fill(JSON.stringify({
-    formatVersion: 2,
-    folders: [],
-    lists: [{ id: 'backup-list', name: 'Återställd lista', icon: 'star', viewMode: 'compact', showCompletedTasks: false }],
-    tasks: [{ id: 'backup-task', listId: 'backup-list', title: 'Återställd uppgift', completed: false, status: 'todo', priority: 'low' }],
-    steps: [{ taskId: 'backup-task', title: 'Återställt delsteg', completed: true }],
+    formatVersion: 3,
+    preferences: { theme: 'dark', notifications: false, taskSort: 'priority', confirmDeletes: false },
+    folders: [{ id: 'backup-folder', name: 'Återställd mapp', order: 0 }],
+    lists: [{
+      id: 'backup-list',
+      folderId: 'backup-folder',
+      name: 'Återställd lista',
+      icon: 'star',
+      order: 0,
+      createdAt: { type: 'firestore/timestamp/1.0', seconds: 1_765_000_000, nanoseconds: 0 },
+      viewMode: 'compact',
+      showCompletedTasks: false,
+      sortMode: 'dueDate',
+    }],
+    tasks: [
+      {
+        id: 'backup-task',
+        listId: 'backup-list',
+        title: 'Återställd uppgift',
+        completed: false,
+        status: 'inProgress',
+        important: true,
+        priority: 'urgent',
+        myDay: true,
+        dueDate: '2027-01-02T09:30',
+        dueTimeZone: 'Europe/Stockholm',
+        reminders: [
+          { mode: 'relative', offsetMinutes: 60 },
+          { mode: 'absolute', at: '2027-01-02T08:30', timeZone: 'Europe/Stockholm' },
+        ],
+        note: 'Säkerhetskopierad anteckning',
+        externalUrls: ['https://example.com/plan'],
+        relatedTaskIds: ['backup-task-2'],
+        tags: ['arbete'],
+        createdAt: { type: 'firestore/timestamp/1.0', seconds: 1_765_000_000, nanoseconds: 0 },
+        order: 2,
+        archived: false,
+      },
+      {
+        id: 'backup-task-2',
+        listId: 'backup-list',
+        title: 'Relaterad återställd uppgift',
+        completed: false,
+        important: false,
+        priority: 'low',
+        myDay: false,
+        relatedTaskIds: ['backup-task'],
+        createdAt: { type: 'firestore/timestamp/1.0', seconds: 1_765_000_001, nanoseconds: 0 },
+      },
+    ],
+    steps: [{
+      id: 'backup-step',
+      taskId: 'backup-task',
+      title: 'Återställt delsteg',
+      completed: true,
+      createdAt: { type: 'firestore/timestamp/1.0', seconds: 1_765_000_002, nanoseconds: 0 },
+      order: 0,
+    }],
   }))
   await page.getByRole('button', { name: 'Importera uppgifter' }).click()
+  const preview = page.getByRole('status').filter({ hasText: 'Förhandsgranska säkerhetskopian' })
+  await expect(preview).toContainText('1 mapp, 1 lista, 2 uppgifter och 1 delsteg')
+  await expect(page.getByLabel('Tema')).toHaveValue('light')
+  await page.getByRole('button', { name: 'Återställ säkerhetskopia' }).click()
 
-  await expect(page.getByRole('status')).toContainText('1 uppgift importerad till säkerhetskopian.')
+  await expect(page.getByRole('status')).toContainText('Säkerhetskopian återställd: 1 mapp, 1 lista, 2 uppgifter och 1 delsteg.')
   await page.goto('#/')
+  await page.getByRole('button', { name: 'Återställd mapp', exact: true }).click()
   await page.getByRole('button', { name: /^Återställd lista/ }).click()
   const restoredTask = page.getByRole('group', { name: 'Uppgift: Återställd uppgift' })
   await expect(restoredTask).toBeVisible()
-  await expect(restoredTask.getByRole('img', { name: 'Låg prioritet' })).toBeVisible()
+  await expect(restoredTask.getByRole('img', { name: 'Brådskande prioritet' })).toBeVisible()
   await restoredTask.click()
+  const details = page.getByRole('dialog', { name: 'Uppgiftsdetaljer' })
+  await expect(details.getByRole('textbox', { name: 'Anteckningar' })).toHaveValue('Säkerhetskopierad anteckning')
+  await expect(details.getByRole('list', { name: 'Aktiva påminnelser' }).getByRole('listitem')).toHaveCount(2)
+  await expect(details.getByRole('link', { name: 'Öppna extern länk: https://example.com/plan' })).toBeVisible()
+  await expect(details.getByRole('button', { name: 'Öppna länkad uppgift: Relaterad återställd uppgift' })).toBeVisible()
   await expect(page.getByText('Återställt delsteg', { exact: true })).toBeVisible()
+  await page.goto('#/settings')
+  await expect(page.getByLabel('Tema')).toHaveValue('dark')
+})
+
+test('rejects an invalid backup without changing tasks, lists, or preferences', async ({ page }) => {
+  await page.goto('#/settings')
+  const closeButton = page.getByRole('button', { name: 'Jag har sett detta' })
+  if (await closeButton.count()) await closeButton.click()
+
+  await page.getByLabel('Tema').selectOption('dark')
+  await page.getByLabel('Importtyp').selectOption('backup')
+  await page.getByLabel('Klistra in JSON').fill(JSON.stringify({
+    formatVersion: 3,
+    preferences: { theme: 'light' },
+    folders: [{ id: 'invalid-folder', name: 'Ogiltig mapp', order: 0 }],
+    lists: [{ id: 'invalid-list', folderId: 'invalid-folder', name: 'Ogiltig lista' }],
+    tasks: [{
+      id: 'invalid-task',
+      listId: 'invalid-list',
+      title: 'Ogiltig uppgift',
+      relatedTaskIds: ['missing-task'],
+    }],
+  }))
+  await page.getByRole('button', { name: 'Importera uppgifter' }).click()
+
+  await expect(page.getByRole('alert')).toContainText('ogiltig relaterad uppgift')
+  await expect(page.getByLabel('Tema')).toHaveValue('dark')
+  await expect(page.getByRole('status').filter({ hasText: 'Förhandsgranska säkerhetskopian' })).toHaveCount(0)
+  await page.goto('#/')
+  await expect(page.getByRole('button', { name: 'Ogiltig mapp' })).toHaveCount(0)
+  await expect(page.getByRole('group', { name: 'Uppgift: Ogiltig uppgift' })).toHaveCount(0)
 })
 
 test('navigates to settings from the user profile avatar', async ({ page }) => {
