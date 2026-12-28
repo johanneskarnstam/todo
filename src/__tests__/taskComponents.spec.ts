@@ -773,10 +773,22 @@ describe('TaskDetailsPanel', () => {
     const wrapper = mount(TaskDetailsPanel, { props: { task, steps } })
 
     const dateInput = wrapper.get('input[aria-label="Uppgiftens förfallodatum"]')
-    expect(dateInput.attributes('type')).toBe('date')
-    await dateInput.setValue('2026-10-01')
+    const today = new Date()
+    const todayString = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`
+    const yesterday = new Date(today)
+    yesterday.setDate(yesterday.getDate() - 1)
+    const yesterdayString = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`
 
-    expect(wrapper.emitted('set-due-date')).toEqual([['2026-10-01']])
+    expect(dateInput.attributes('type')).toBe('date')
+    expect(dateInput.attributes('min')).toBe(todayString)
+
+    await dateInput.setValue(yesterdayString)
+    expect(wrapper.emitted('set-due-date')).toBeUndefined()
+    expect((dateInput.element as HTMLInputElement).value).toBe('')
+
+    await dateInput.setValue(todayString)
+
+    expect(wrapper.emitted('set-due-date')).toEqual([[todayString]])
   })
 
   it('renders a task due time and emits changes with its due date', async () => {

@@ -5,6 +5,13 @@ const dismissReleaseNotes = async (page: Page) => {
   if (await closeButton.count()) await closeButton.click()
 }
 
+const localDateInputValue = (date: Date) => {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
 test('creates a task in the active list', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Jag har sett detta' }).click()
@@ -14,6 +21,51 @@ test('creates a task in the active list', async ({ page }) => {
   await page.getByPlaceholder('Lägg till en uppgift').press('Enter')
 
   await expect(page.getByRole('group', { name: `Uppgift: ${title}` })).toBeVisible()
+})
+
+test('creates a task from Min dag in the default list and adds it to Min dag', async ({ page }) => {
+  await page.goto('/#/my-day')
+  await dismissReleaseNotes(page)
+
+  const title = `Min dag-${Date.now()}`
+  const task = page.getByRole('group', { name: `Uppgift: ${title}` })
+  const input = page.getByPlaceholder('Lägg till en uppgift')
+  await expect(input).toBeVisible()
+  await input.fill(title)
+  await input.press('Enter')
+  await expect(task).toBeVisible()
+
+  await expect(task.getByRole('img', { name: 'Tillagd i Min dag' })).toBeVisible()
+  await expect(task.getByRole('img', { name: 'Stjärnmärkt' })).toHaveCount(0)
+
+  await page.goto('/#/lists/__default__')
+  await expect(task).toBeVisible()
+})
+
+test('creates a task from Viktigt in the default list and marks it important', async ({ page }) => {
+  await page.goto('/#/important')
+  await dismissReleaseNotes(page)
+
+  const title = `Viktigt-${Date.now()}`
+  const task = page.getByRole('group', { name: `Uppgift: ${title}` })
+  const input = page.getByPlaceholder('Lägg till en uppgift')
+  await expect(input).toBeVisible()
+  await input.fill(title)
+  await input.press('Enter')
+  await expect(task).toBeVisible()
+
+  await expect(task.getByRole('img', { name: 'Stjärnmärkt' })).toBeVisible()
+  await expect(task.getByRole('img', { name: 'Tillagd i Min dag' })).toHaveCount(0)
+
+  await page.goto('/#/lists/__default__')
+  await expect(task).toBeVisible()
+})
+
+test('does not offer task creation in other smart views', async ({ page }) => {
+  await page.goto('/#/planned')
+  await dismissReleaseNotes(page)
+
+  await expect(page.getByPlaceholder('Lägg till en uppgift')).toHaveCount(0)
 })
 
 test('truncates long task titles with an ellipsis on mobile', async ({ page }) => {
@@ -415,6 +467,29 @@ test('marks a task complete and restores it to active', async ({ page }) => {
   await expect(task.getByRole('button', { name: 'Markera uppgift som slutförd' })).toBeVisible()
 })
 
+test('limits task due dates to today and later', async ({ page }) => {
+  await page.goto('/')
+  await dismissReleaseNotes(page)
+
+  const task = page.getByRole('group', { name: 'Uppgift: Kontrollera mobilvyn' })
+  await task.click()
+  const details = page.getByRole('dialog', { name: 'Uppgiftsdetaljer' })
+  const dateInput = details.getByLabel('Uppgiftens förfallodatum')
+  const today = new Date()
+  const todayString = localDateInputValue(today)
+  const yesterday = new Date(today)
+  yesterday.setDate(yesterday.getDate() - 1)
+
+  await expect(dateInput).toHaveAttribute('min', todayString)
+  await dateInput.fill(localDateInputValue(yesterday))
+  await expect(dateInput).toHaveValue('')
+  await expect(task.getByRole('img', { name: /^Förfallodatum:/ })).toHaveCount(0)
+
+  await dateInput.fill(todayString)
+  await expect(dateInput).toHaveValue(todayString)
+  await expect(task.getByRole('img', { name: /^Förfallodatum:/ })).toBeVisible()
+})
+
 test('marks a task important and finds it in Viktigt', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('button', { name: 'Jag har sett detta' }).click()
@@ -558,10 +633,13 @@ test('adds a tag and uses a quick due-date preset', async ({ page }) => {
   await details.getByRole('tab', { name: 'Fast tidpunkt' }).click()
   const reminderEditor = details.locator('[data-testid="reminder-editor"]')
   await expect(reminderEditor).toBeVisible()
-  await details.getByLabel('Påminnelsedatum').fill('2026-12-01')
+  const reminderDate = new Date()
+  reminderDate.setDate(reminderDate.getDate() + 1)
+  const reminderDateValue = localDateInputValue(reminderDate)
+  await details.getByLabel('Påminnelsedatum').fill(reminderDateValue)
   await details.getByLabel('Påminnelsetid').fill('09:00')
   await details.getByRole('button', { name: 'Spara påminnelse' }).click()
-  await expect(details.getByLabel('Aktiva påminnelser').getByRole('listitem')).toContainText('2026-12-01')
+  await expect(details.getByLabel('Aktiva påminnelser').getByRole('listitem')).toContainText(reminderDateValue)
 
   await details.getByRole('button', { name: 'Stäng uppgiftsdetaljer' }).click()
   // Open sidebar if it's closed on large screens
@@ -593,7 +671,10 @@ test('shows task metadata as icons on mobile and labels on wide screens', async 
   await details.getByPlaceholder('Lägg till tagg').press('Enter')
   await details.getByPlaceholder('Lägg till tagg').fill('en-mycket-lang-tag-for-att-testa-skrollning')
   await details.getByPlaceholder('Lägg till tagg').press('Enter')
-  await details.getByLabel('Uppgiftens förfallodatum').fill('2026-10-05')
+  const dueDate = new Date()
+  dueDate.setDate(dueDate.getDate() + 7)
+  const dueDateValue = localDateInputValue(dueDate)
+  await details.getByLabel('Uppgiftens förfallodatum').fill(dueDateValue)
   await details.getByLabel('Uppgiftens förfallotid').fill('14:30')
   await details.getByRole('button', { name: 'Lägg till påminnelse' }).click()
   // Use relative mode (deadline finns)
@@ -608,12 +689,12 @@ test('shows task metadata as icons on mobile and labels on wide screens', async 
   await page.getByRole('button', { name: 'Lägg till i Min dag', exact: true }).click()
 
   const metadata = task.getByRole('group', { name: 'Taggar och uppgiftsmarkeringar' })
-  const dueDateText = new Date('2026-10-05T00:00:00').toLocaleDateString('sv-SE', {
+  const dueDateText = new Date(`${dueDateValue}T00:00:00`).toLocaleDateString('sv-SE', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
   })
-  const reminderDate = new Date('2026-10-05T13:30:00')
+  const reminderDate = new Date(`${dueDateValue}T13:30:00`)
   // TaskRow visar datum+tid när påminnelsedagen inte är idag
   const reminderDateStr = reminderDate.toLocaleDateString('sv-SE', {
     day: 'numeric',

@@ -100,7 +100,12 @@ const activeList = computed(() => {
   const view = taskStore.activeView
   return view?.type === 'list' ? listStore.lists.find((list) => list.id === view.listId) ?? null : null
 })
-const canAddTask = computed(() => Boolean(activeList.value && taskStore.activeView?.type === 'list'))
+const canAddTask = computed(() => {
+  const view = taskStore.activeView
+  return view?.type === 'list'
+    ? Boolean(activeList.value)
+    : view?.type === 'smart' && (view.smartView === 'myDay' || view.smartView === 'important')
+})
 const isListRouteLoading = computed(() => Boolean(routeListId.value && !listStore.isLoaded))
 const isListRouteNotFound = computed(() => Boolean(
   routeListId.value && listStore.isLoaded && !listStore.lists.some((list) => list.id === routeListId.value),
@@ -505,10 +510,21 @@ const handleSelectTag = (tag: string) => {
 }
 
 const handleAddTask = () => {
-  const listId = taskStore.activeView?.type === 'list' ? taskStore.activeView.listId : null
+  const view = taskStore.activeView
+  const smartView = view?.type === 'smart' ? view.smartView : null
+  const listId = view?.type === 'list'
+    ? view.listId
+    : smartView === 'myDay' || smartView === 'important'
+      ? DEFAULT_LIST_ID
+      : null
   if (!listId || !taskTitle.value.trim()) return
 
-  void taskStore.createTask({ listId, title: taskTitle.value })
+  void taskStore.createTask({
+    listId,
+    title: taskTitle.value,
+    ...(smartView === 'myDay' ? { myDay: true } : {}),
+    ...(smartView === 'important' ? { important: true } : {}),
+  })
   taskTitle.value = ''
 }
 
